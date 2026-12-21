@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>GoviLink — Sri Lanka Smart Harvest & Cold-Chain Platform</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      if (window.location.protocol === "file:") {
+        var css = document.createElement("link");
+        css.rel = "stylesheet";
+        css.href = "./standalone/govilink.css";
+        document.head.appendChild(css);
+      }
+    </script>
+  </head>
+  <body class="bg-slate-50 text-slate-900 antialiased">
+    <div id="root"></div>
+    <script>
+      if (window.location.protocol === "file:") {
+        var bundle = document.createElement("script");
+        bundle.src = "./standalone/govilink.js";
+        bundle.defer = true;
+        document.body.appendChild(bundle);
+      }
+    </script>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
