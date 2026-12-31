@@ -44,3 +44,5 @@ class AppConfig:
 
         self.SQLALCHEMY_TRACK_MODIFICATIONS: bool = False
         self.JSON_SORT_KEYS: bool = False
+        self.GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "").strip()
+        self.GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()

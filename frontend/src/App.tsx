@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { listingsApi, marketApi, ordersApi, storageApi } from "./api";
+import { AgriAgentWidget } from "./components/agent/AgriAgentWidget";
 import { Footer } from "./components/layout/Footer";
 import { AppPage, Navbar } from "./components/layout/Navbar";
 import { ListingFormModal } from "./components/listings/ListingFormModal";
@@ -62,6 +63,7 @@ const AppShell: React.FC = () => {
   const [facilityModalOpen, setFacilityModalOpen] = useState(false);
   const [editingFacility, setEditingFacility] = useState<ColdStorageFacility | null>(null);
   const [bookingFacility, setBookingFacility] = useState<ColdStorageFacility | null>(null);
+  const [agentOpen, setAgentOpen] = useState(false);
 
   const loadPublicData = useCallback(async () => {
     try {
@@ -129,6 +131,7 @@ const AppShell: React.FC = () => {
             listings={listings}
             facilities={facilities}
             onNavigate={setPage}
+            onOpenAgent={() => setAgentOpen(true)}
           />
         )}
 
@@ -252,6 +255,11 @@ const AppShell: React.FC = () => {
 
       <Footer />
       <ToastViewport />
+      <AgriAgentWidget
+        open={agentOpen}
+        onOpenChange={setAgentOpen}
+        onNavigate={(nextPage) => setPage(nextPage)}
+      />
 
       {/* Encapsulated CRUD Modals */}
       <ListingFormModal

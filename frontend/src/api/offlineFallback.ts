@@ -1,4 +1,8 @@
 import {
+  AgentAction,
+  AgentCapabilities,
+  AgentChatResponse,
+  AgentToolCall,
   BookingStatus,
   ColdStorageFacility,
   CropGrade,
@@ -1073,7 +1077,309 @@ export class OfflineFallbackRouter {
       return booking as T;
     }
 
+    // AI Agent endpoints (Offline Local Fallback)
+    if (method === "GET" && path === "/agent/capabilities") {
+      const caps: AgentCapabilities = {
+        agent_name: "GoviMind AI",
+        engine: "offline-agent",
+        tools: [
+          "lookup_dec_prices",
+          "simulate_spoilage_profit",
+          "search_harvest_listings",
+          "find_cold_storage",
+          "get_account_summary",
+        ],
+        sample_prompts: [
+          "Compare Tomato wholesale prices across DECs",
+          "Simulate 1000kg Carrot for 5 days with cold storage",
+          "Find cold storage hubs near Matale",
+          "Show Grade A harvest listings available now",
+        ],
+      };
+      return caps as T;
+    }
+
+    if (method === "POST" && path === "/agent/chat") {
+      const payload = (body || {}) as { message?: string };
+      const msg = (payload.message || "").trim();
+      if (!msg) {
+        throw new OfflineHttpError("Field 'message' must be between 1 and 1000 characters.", 422, "VALIDATION_ERROR");
+      }
+      let actor: StoredUser | null = null;
+      if (token) {
+        try {
+          actor = this.resolveActor(db, token);
+        } catch {
+          actor = null;
+        }
+      }
+      return this.handleOfflineAgentChat(db, msg, actor) as T;
+    }
+
     throw new OfflineHttpError(`Offline endpoint ${method} ${path} not found.`, 404, "NOT_FOUND");
+  }
+
+  private handleOfflineAgentChat(
+    db: OfflineDbState,
+    message: string,
+    actor: StoredUser | null
+  ): AgentChatResponse {
+    const lower = message.toLowerCase();
+    const crops = Array.from(new Set(db.prices.map((p) => p.crop_name))).sort(
+      (a, b) => b.length - a.length
+    );
+    const matchedCrop =
+      crops.find((c) => {
+        const base = c.split("(")[0].trim().toLowerCase();
+        return lower.includes(c.toLowerCase()) || (base.length > 0 && lower.includes(base));
+      }) || null;
+
+    const centreHints: Record<string, string> = {
+      dambulla: "Matale",
+      peliyagoda: "Gampaha",
+      keppetipola: "Badulla",
+      thambuttegama: "Anuradhapura",
+      narahenpita: "Colombo",
+      veyangoda: "Gampaha",
+    };
+    let matchedDistrict = DISTRICTS.find((d) => lower.includes(d.toLowerCase())) || null;
+    if (!matchedDistrict) {
+      for (const [hint, dist] of Object.entries(centreHints)) {
+        if (lower.includes(hint)) {
+          matchedDistrict = dist;
+          break;
+        }
+      }
+    }
+
+    const qtyMatch = lower.match(/(\d+(?:\.\d+)?)\s*(?:kg|kilo|kilograms?)\b/);
+    const hasExplicitQty = qtyMatch !== null;
+    const quantityKg = qtyMatch
+      ? Math.max(10, Math.min(250000, Number(qtyMatch[1])))
+      : 1000;
+    const daysMatch = lower.match(/(\d+)\s*(?:day|days|d)\b/);
+    const holdingDays = daysMatch ? Math.max(0, Math.min(30, Number(daysMatch[1]))) : 4;
+    const gradeMatch = lower.match(/\bgrade\s*([abc])\b/);
+    const grade = gradeMatch ? (gradeMatch[1].toUpperCase() as CropGrade) : null;
+    const useCold = !(
+      lower.includes("without cold") ||
+      lower.includes("no cold") ||
+      lower.includes("ambient")
+    );
+
+    const wantsSim =
+      /(simulate|profit|spoil|spoilage|loss|optimizer|best market|best dec|where should i sell|holding)/.test(
+        lower
+      );
+    let wantsPrices =
+      /(price|rate|wholesale|dec|economic centre|compare|dambulla|peliyagoda|keppetipola|thambuttegama|narahenpita|veyangoda)/.test(
+        lower
+      );
+    let wantsStorage = /(cold|storage|chiller|warehouse|vault|preserve|store|capacity)/.test(
+      lower
+    );
+    let wantsListings = /(buy|listing|batch|harvest|market|sell|available|grade|stock)/.test(
+      lower
+    );
+    const wantsWorkspace = /(my order|my listing|my booking|workspace|dashboard|account|status)/.test(
+      lower
+    );
+
+    const simCrop = wantsSim ? matchedCrop || crops[0] || "Tomato" : matchedCrop;
+    if (!wantsSim && !wantsPrices && !wantsStorage && !wantsListings && !wantsWorkspace) {
+      if (matchedCrop) {
+        wantsPrices = true;
+        wantsListings = true;
+      } else if (matchedDistrict) {
+        wantsStorage = true;
+        wantsListings = true;
+      }
+    }
+
+    const toolCalls: AgentToolCall[] = [];
+    const actions: AgentAction[] = [];
+    const sections: string[] = [];
+
+    if (wantsSim && simCrop) {
+      const cropPrices = db.prices.filter((p) => p.crop_name === simCrop);
+      if (cropPrices.length > 0) {
+        const avgMarket =
+          cropPrices.reduce((acc, p) => acc + p.avg_price_lkr, 0) / cropPrices.length;
+        const farmCost = Math.max(10, avgMarket * 0.55);
+        const prodCost = quantityKg * farmCost;
+        const comparisons: SimulationComparison[] = cropPrices
+          .map((row) => {
+            const centre = db.centres.find((c) => c.id === row.centre_id);
+            const effRate = useCold
+              ? row.spoilage_rate_per_day * COLD_CHAIN_SPOILAGE_FACTOR
+              : row.spoilage_rate_per_day;
+            const retained = Math.max(0, Math.pow(1 - effRate, holdingDays));
+            const ambRetained = Math.max(0, Math.pow(1 - row.spoilage_rate_per_day, holdingDays));
+            const sellableKg = Number((quantityKg * retained).toFixed(2));
+            const spoiledKg = Number((quantityKg - sellableKg).toFixed(2));
+            const ambSpoiled = Number((quantityKg * (1 - ambRetained)).toFixed(2));
+            const coldCost = useCold ? Number((quantityKg * 3.2 * holdingDays).toFixed(2)) : 0;
+            const transCost = Number(
+              (quantityKg * (centre?.transport_cost_per_kg_base_lkr ?? 6)).toFixed(2)
+            );
+            const gross = Number((sellableKg * row.avg_price_lkr).toFixed(2));
+            const net = Number((gross - prodCost - coldCost - transCost).toFixed(2));
+            return {
+              centre_id: row.centre_id,
+              centre_name: centre?.name ?? "Unknown DEC",
+              district: centre?.district ?? "",
+              avg_price_lkr: row.avg_price_lkr,
+              sellable_kg: sellableKg,
+              spoiled_kg: spoiledKg,
+              spoilage_percent: Number(((1 - retained) * 100).toFixed(1)),
+              saved_kg_vs_ambient: Number(Math.max(0, ambSpoiled - spoiledKg).toFixed(2)),
+              storage_cost_lkr: coldCost,
+              transport_cost_lkr: transCost,
+              gross_revenue_lkr: gross,
+              net_profit_lkr: net,
+            };
+          })
+          .sort((a, b) => b.net_profit_lkr - a.net_profit_lkr);
+        const rec = comparisons[0];
+        toolCalls.push({
+          tool: "simulate_spoilage_profit",
+          args: { crop_name: simCrop, quantity_kg: quantityKg, holding_days: holdingDays, use_cold_storage: useCold },
+          result_summary: `Best DEC: ${rec.centre_name} (LKR ${rec.net_profit_lkr.toLocaleString("en-LK")})`,
+        });
+        actions.push({ label: "Open Profit Optimizer", type: "navigate", page: "prices" });
+        sections.push(
+          `**Spoilage & Profit Analysis (${quantityKg.toLocaleString("en-LK")} kg ${simCrop}, ${holdingDays} days):**\n` +
+            `- Best destination: **${rec.centre_name}** (${rec.district})\n` +
+            `- Avg wholesale price: **LKR ${rec.avg_price_lkr.toFixed(2)}/kg** | Sellable: **${rec.sellable_kg.toFixed(1)} kg**\n` +
+            `- Estimated net profit: **LKR ${rec.net_profit_lkr.toLocaleString("en-LK")}**\n` +
+            `- ${
+              useCold && rec.saved_kg_vs_ambient > 0
+                ? `Cold storage saves **${rec.saved_kg_vs_ambient.toFixed(1)} kg** vs ambient transport.`
+                : `Ambient spoilage loss is **${rec.spoilage_percent}%**.`
+            }`
+        );
+      }
+    }
+
+    if (wantsPrices) {
+      const matchedPrices = db.prices
+        .filter((p) => !matchedCrop || p.crop_name === matchedCrop)
+        .sort((a, b) => b.avg_price_lkr - a.avg_price_lkr);
+      toolCalls.push({
+        tool: "lookup_dec_prices",
+        args: { crop_name: matchedCrop || "all" },
+        result_summary: `Retrieved ${matchedPrices.length} DEC price quotes`,
+      });
+      if (!actions.some((a) => a.page === "prices")) {
+        actions.push({ label: "View DEC Price Board", type: "navigate", page: "prices" });
+      }
+      const lines = matchedPrices
+        .slice(0, 4)
+        .map(
+          (p) =>
+            `- **${matchedCrop ? p.centre_name : `${p.crop_name} (${p.centre_name})`}**: LKR ${p.avg_price_lkr.toFixed(2)}/kg`
+        );
+      sections.push(
+        `**${matchedCrop ? `Today's ${matchedCrop} DEC Wholesale Rates` : "Top DEC Wholesale Quotes"}:**\n${lines.join("\n")}`
+      );
+    }
+
+    if (wantsStorage) {
+      let hubs = db.facilities.filter(
+        (f) =>
+          (!matchedDistrict || f.district === matchedDistrict) &&
+          (!hasExplicitQty || f.available_capacity_kg >= quantityKg)
+      );
+      if (hubs.length === 0 && matchedDistrict) {
+        hubs = db.facilities;
+      }
+      toolCalls.push({
+        tool: "find_cold_storage",
+        args: { district: matchedDistrict || "all" },
+        result_summary: `Found ${hubs.length} cold-storage hub(s)`,
+      });
+      actions.push({ label: "Explore Cold-Storage Hub", type: "navigate", page: "storage" });
+      sections.push(
+        `**Available Cold-Storage Hubs:**\n${hubs
+          .slice(0, 3)
+          .map(
+            (f) =>
+              `- **${f.name}** (${f.district}, ${f.temperature_range_c}): **${f.available_capacity_kg.toLocaleString("en-LK")} kg** free at **LKR ${f.rate_per_kg_day_lkr.toFixed(2)}/kg/day**`
+          )
+          .join("\n")}`
+      );
+    }
+
+    if (wantsListings) {
+      const items = db.listings.filter(
+        (l) =>
+          l.status === "active" &&
+          (!matchedCrop || l.crop_name === matchedCrop) &&
+          (!matchedDistrict || l.district === matchedDistrict) &&
+          (!grade || l.grade === grade)
+      );
+      toolCalls.push({
+        tool: "search_harvest_listings",
+        args: { crop: matchedCrop || "any", district: matchedDistrict || "all" },
+        result_summary: `Found ${items.length} active harvest batch(es)`,
+      });
+      actions.push({ label: "Browse Harvest Market", type: "navigate", page: "marketplace" });
+      sections.push(
+        items.length > 0
+          ? `**Active Marketplace Batches:**\n${items
+              .slice(0, 4)
+              .map(
+                (l) =>
+                  `- **${l.crop_name} (Grade ${l.grade})** in ${l.district}: **${l.available_kg.toLocaleString("en-LK")} kg** @ **LKR ${l.price_per_kg_lkr.toFixed(2)}/kg**`
+              )
+              .join("\n")}`
+          : "No active harvest listings matched that filter — try clearing district or grade filters."
+      );
+    }
+
+    if (wantsWorkspace) {
+      toolCalls.push({
+        tool: "get_account_summary",
+        args: { authenticated: Boolean(actor) },
+        result_summary: actor ? `Loaded workspace for ${actor.role}` : "Guest visitor",
+      });
+      actions.push({
+        label: actor ? "Open My Workspace" : "Sign In / Demo Accounts",
+        type: "navigate",
+        page: actor ? "dashboard" : "auth",
+      });
+      if (actor) {
+        const myOrders = db.orders.filter(
+          (o) => o.farmer_id === actor.id || o.buyer_id === actor.id
+        ).length;
+        const myBookings = db.bookings.filter(
+          (b) => b.farmer_id === actor.id || b.operator_id === actor.id
+        ).length;
+        const myListings = db.listings.filter((l) => l.farmer_id === actor.id).length;
+        sections.push(
+          `**Your Workspace (${actor.full_name}):**\n- Active listings: **${myListings}** | Orders: **${myOrders}** | Storage bookings: **${myBookings}**`
+        );
+      } else {
+        sections.push("Sign in on the **Sign in / Register** page to inspect your personal orders and bookings.");
+      }
+    }
+
+    const reply =
+      sections.length > 0
+        ? sections.join("\n\n")
+        : "Ayubowan! I am **GoviMind AI**, your local Sri Lankan agricultural advisor. Ask me to compare DEC prices, simulate spoilage & net profit, find cold storage, or search harvest batches.";
+
+    return {
+      reply,
+      engine: "offline-agent",
+      tool_calls: toolCalls,
+      actions: actions.slice(0, 3),
+      suggestions: [
+        `Simulate 1000kg ${simCrop || "Tomato"} for 5 days with cold storage`,
+        "Find cold storage hubs near Matale",
+        "Show Grade A harvest listings",
+      ],
+    };
   }
 }
 

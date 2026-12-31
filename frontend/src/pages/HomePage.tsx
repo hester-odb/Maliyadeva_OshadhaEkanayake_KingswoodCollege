@@ -18,6 +18,7 @@ interface HomePageProps {
   listings: HarvestListing[];
   facilities: ColdStorageFacility[];
   onNavigate: (page: AppPage) => void;
+  onOpenAgent: () => void;
 }
 
 export const HomePage: React.FC<HomePageProps> = ({
@@ -25,6 +26,7 @@ export const HomePage: React.FC<HomePageProps> = ({
   listings,
   facilities,
   onNavigate,
+  onOpenAgent,
 }) => {
   const totalAvailableHarvestKg = listings.reduce(
     (sum, item) => sum + item.available_kg,
@@ -67,6 +69,13 @@ export const HomePage: React.FC<HomePageProps> = ({
               className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-5 py-3 text-sm font-semibold text-white backdrop-blur transition hover:bg-white/20"
             >
               Browse Live Harvests
+            </button>
+            <button
+              type="button"
+              onClick={onOpenAgent}
+              className="inline-flex items-center gap-2 rounded-xl border border-harvest-400/50 bg-paddy-900/50 px-5 py-3 text-sm font-semibold text-harvest-100 backdrop-blur transition hover:bg-paddy-900/80"
+            >
+              Ask GoviMind AI Agent
             </button>
           </div>
         </div>

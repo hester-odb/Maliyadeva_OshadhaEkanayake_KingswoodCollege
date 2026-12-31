@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from flask import Blueprint
 
+from app.api.agent_routes import agent_bp
 from app.api.auth_routes import auth_bp
 from app.api.health_routes import health_bp
 from app.api.listing_routes import listings_bp
@@ -20,4 +21,5 @@ def create_api_blueprint() -> Blueprint:
     api_v1.register_blueprint(listings_bp)
     api_v1.register_blueprint(orders_bp)
     api_v1.register_blueprint(storage_bp)
+    api_v1.register_blueprint(agent_bp)
     return api_v1

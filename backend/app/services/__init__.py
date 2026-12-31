@@ -1,5 +1,6 @@
 """Service package exports."""
 
+from app.services.agent_service import AgriAgentService
 from app.services.auth_service import AuthService, TokenManager
 from app.services.listing_service import ListingService
 from app.services.market_service import MarketService
@@ -13,4 +14,5 @@ __all__ = [
     "ListingService",
     "OrderService",
     "StorageService",
+    "AgriAgentService",
 ]

@@ -100,13 +100,18 @@ WEB/
   - **Cold-Storage Facilities & Bookings:** Operators create, update, and delete storage facilities; farmers reserve capacity (atomically deducting `available_capacity_kg`), and cancellations/completions restore capacity.
 - **Dual Client & Server Validation:** Client-side `FormValidator` gives instant field errors, while backend `validators/` enforce types, bounds, Sri Lankan districts, and date invariants.
 - **Interactive Spoilage & Profit Optimizer:** Real-time scenario calculator comparing net LKR profit, sellable weight, and spoilage savings across six Sri Lankan Economic Centres.
+- **GoviMind AI Agent (Tool-Augmented Agri Advisor):** Embedded floating assistant (`POST /api/v1/agent/chat`) that executes real local database tools (`lookup_dec_prices`, `simulate_spoilage_profit`, `search_harvest_listings`, `find_cold_storage`, `get_account_summary`), displays executed tool traces, provides one-click navigation action chips, and works offline in `file:///` mode as well as with the Flask + SQLite backend.
 - **Responsive Desktop & Mobile UI:** Adaptive navigation bar with mobile drawer, responsive data grids, and accessible modal dialogs.
 
 ---
 
 ## External APIs & Third-Party Resources
 
-- **External Runtime APIs:** None required for core functionality. All market prices, Economic Centres, harvest listings, cold-storage capacities, orders, and bookings operate locally against the SQLite database and Flask backend.
+- **Core Local Operation:** No external API key is required to run GoviLink or the **GoviMind AI Agent**. All market prices, Economic Centres, harvest listings, cold-storage capacities, orders, bookings, and local AI tool-calling operate against the local SQLite database and Flask backend (with `OfflineFallbackRouter` support when opened directly via `frontend/index.html`).
+- **Optional External AI API — Google Gemini (`GEMINI_API_KEY`):**
+  - **Purpose:** Enhances natural-language synthesis for `GoviMind AI` using grounded JSON observations retrieved from the local SQLite database (`backend/app/services/agent_service.py`).
+  - **Endpoint:** `https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent` (via Python standard library `urllib.request`).
+  - **Configuration:** Set `GEMINI_API_KEY` and `GEMINI_MODEL` (defaults to `gemini-2.5-flash`) in `backend/.env`. If left blank or offline, `AgriAgentService` automatically falls back to its built-in local reasoning engine.
 - **Optional Typography Resource:** Google Fonts (`Plus Jakarta Sans`) is referenced in `frontend/index.html` with automatic fallback to `system-ui, sans-serif` when offline.
 
 ---

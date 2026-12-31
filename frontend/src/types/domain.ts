@@ -144,3 +144,35 @@ export interface StorageBooking {
   status: BookingStatus;
   created_at: string;
 }
+
+export interface AgentToolCall {
+  tool: string;
+  args: Record<string, unknown>;
+  result_summary: string;
+}
+
+export interface AgentAction {
+  label: string;
+  type: "navigate";
+  page: "home" | "marketplace" | "prices" | "storage" | "dashboard" | "auth";
+}
+
+export interface AgentChatTurn {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface AgentChatResponse {
+  reply: string;
+  engine: "local-agent" | "gemini-enhanced" | "offline-agent";
+  tool_calls: AgentToolCall[];
+  actions: AgentAction[];
+  suggestions: string[];
+}
+
+export interface AgentCapabilities {
+  agent_name: string;
+  engine: string;
+  tools: string[];
+  sample_prompts: string[];
+}

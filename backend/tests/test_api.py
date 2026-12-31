@@ -232,3 +232,28 @@ def test_cold_storage_capacity_and_spoilage_simulation(client):
     assert sim_res.status_code == 200
     sim_data = sim_res.get_json()["data"]
     assert sim_data["recommended_centre"]["saved_kg_vs_ambient"] > 0
+
+
+def test_agri_agent_tool_calling_and_validation(client):
+    cap_res = client.get("/api/v1/agent/capabilities")
+    assert cap_res.status_code == 200
+    assert cap_res.get_json()["data"]["agent_name"] == "GoviMind AI"
+
+    # Empty message rejected by AgentValidator
+    bad_res = client.post("/api/v1/agent/chat", json={"message": "   "})
+    assert bad_res.status_code == 422
+
+    # Valid agent simulation query triggers local DB tools
+    chat_res = client.post(
+        "/api/v1/agent/chat",
+        json={
+            "message": "Simulate 800kg Tomato for 4 days with cold storage",
+            "history": [],
+        },
+    )
+    assert chat_res.status_code == 200
+    payload = chat_res.get_json()["data"]
+    assert payload["engine"] == "local-agent"
+    assert any(tc["tool"] == "simulate_spoilage_profit" for tc in payload["tool_calls"])
+    assert "Dambulla" in payload["reply"] or "LKR" in payload["reply"]
+
